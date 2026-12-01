@@ -33,7 +33,7 @@ Run everything with `.venv/bin/python` from the repo root.
 - Brier by time left (lower better): see `STATUS.md` for the current table. Benchmark to beat is nflfastR `vegas_wp`; v2 is 0.0007 behind overall, level in the first half, behind mainly in the last 5 minutes. STATUS.md also lists what was tried and rejected; check it before re-trying an idea.
 - Fair line = -(lead + predicted remaining margin), home-positive convention below.
 - Totals are anchored to the pregame total at kickoff (the model's own kickoff disagreement is noise, except wind and rain/snow) and the anchor fades as exp(-4 x elapsed share). Keep this when changing the totals model.
-- Spread prices come from `dist.py` (full distribution: key numbers, skew, late-game width), not from the Gaussian. Win probability and spread ladder are two models and can disagree slightly; that is known.
+- Spread prices come from `dist.py` (full distribution: key numbers, skew, late-game width), not from the Gaussian. Its win/loss masses are rescaled so the ladder's win prob equals the win model (`dist.match_win_prob`, applied in `score_states`); this improved cover pricing on held-out seasons. Don't shift or tilt the whole curve to reconcile (much worse).
 
 ## Conventions and gotchas
 - **Spread sign:** nflverse `spread_line > 0` means the home team is favored. ESPN's `details` is `"DET -2.5"` (favorite and size); `model.spread_line_from_details` converts. Do not trust the raw ESPN `spread` sign without checking.

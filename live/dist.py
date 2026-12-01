@@ -53,6 +53,24 @@ def prob_final_gt(p: np.ndarray, lead, k: float, push: float = 0.5) -> np.ndarra
     return (p * ((final > k) + push * (final == k))).sum(axis=1)
 
 
+def match_win_prob(p: np.ndarray, lead, p_win) -> np.ndarray:
+    """Make the distribution agree with the win-probability model: rescale the mass where the home team
+    finishes ahead and the mass where it finishes behind so that P(home wins | no tie) = p_win, leaving
+    the tie mass and the shape within each side (the key-number lumps) untouched. This is the smallest
+    such change (KL projection).
+
+    Held out 2022-25 (train <= 2021): win Brier 0.1562 -> 0.1538 (= the win model) and cover log loss
+    0.5769 -> 0.5739, better in every quarter. Sliding or re-weighting the whole curve to hit the same
+    win prob instead made covers much worse (0.64-0.67), so don't do that."""
+    final = np.asarray(lead, dtype=float)[:, None] + REM[None, :]
+    up, dn = final > 0, final < 0
+    a, b = (p * up).sum(axis=1), (p * dn).sum(axis=1)
+    tgt = np.clip(np.asarray(p_win, dtype=float), 1e-4, 1 - 1e-4)
+    ka, kb = tgt * (a + b) / np.maximum(a, 1e-12), (1 - tgt) * (a + b) / np.maximum(b, 1e-12)
+    w = p * np.where(up, ka[:, None], np.where(dn, kb[:, None], 1.0))
+    return w / w.sum(axis=1, keepdims=True)
+
+
 def mean_final(p: np.ndarray, lead) -> np.ndarray:
     return np.asarray(lead, dtype=float) + p @ REM
 

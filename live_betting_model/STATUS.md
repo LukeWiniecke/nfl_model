@@ -149,6 +149,14 @@ Multiclass LightGBM over integer remaining margin (+/-28). Used for SPREAD prici
 - Key numbers in Q4, P(|final| = 3): actual 0.163, dist 0.156, gaussian 0.069. P(|final| = 7): 0.090 / 0.081 / 0.051.
 - Win-prob Brier: blend 0.1515, dist 0.1526 (so the blend stays the win-prob model). Expected-margin MAE identical (6.838).
 - Single train/test split (train < 2024), not season walk-forward; walk-forward is slow (~75s per fit).
+- **Consistency with the win model** (train <= 2021, test 2022-25, 176k plays): the distribution's own win
+  prob differed from v2 by 0.03-0.047 on average (90th pct 0.08-0.10), largest in the first half. Live, the
+  distribution is now rescaled per row so P(home wins | no tie) equals v2 (`dist.match_win_prob`: scale the
+  ahead and behind masses, ties and within-side shape untouched). Win Brier 0.1562 -> 0.1538, cover log loss
+  0.5769 -> 0.5739 (8 lines around the market-like spread), better in every quarter. Rejected: shifting the
+  whole curve (cover 0.6745) or exponential tilting (0.6435) to hit the same win prob; partial rescaling
+  (25-75%) was between; adding v2's inputs (2nd-half receiver, decaying spread, time-scaled lead) to the
+  distribution model itself changed nothing (0.5769).
 
 ## Built and tested
 - Poller/watcher, play-state table, baseline eval, final model, terminal monitor, Streamlit Live tab, replay tool. Tested on a replayed finished game (WSH @ NYG, event 401873052), not yet on a live game.
@@ -166,6 +174,8 @@ Multiclass LightGBM over integer remaining margin (+/-28). Used for SPREAD prici
 - 2026-11-15: added EP feature (`ep_home`, `eff_lead`), refit model. Remaining bias: punting situations still ~1 pt too high for the punting team.
 - 2026-11-15: added margin-distribution model and a fair live spread ladder in the Live tab (centred on the 50/50 line). Checked Q4 behaviour by score: model's mean remaining margin is within ~0.5 pt per lead bucket, but the gaussian sd was 10-25% too narrow late, which motivated this.
 - 2026-11-24: weekly refresh failed (no network after wake, DNS errors); refresh script now retries 6x and refits the live models.
+- 2026-11-26: spread ladder now agrees with the win prob (`dist.match_win_prob`, see the margin-distribution
+  section); finished games show the result in both ladders.
 - 2026-11-26: totals anchored to the pregame total at kickoff; live weather from Open-Meteo (calibrated);
   live Live-tab total ladder; in-game rows now keep the pregame total (was a flat 45).
 - 2026-11-26: totals v3 = v2 + kickoff weather (live/weather.py).

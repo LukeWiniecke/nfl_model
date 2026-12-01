@@ -132,7 +132,7 @@ def score_states(d: pd.DataFrame, m: dict | None = None, dist=None) -> tuple[np.
     m/dist default to the saved live models; the backtest passes models fit
     only on games before the test window.
     """
-    from .dist import get_dist, pmf
+    from .dist import get_dist, match_win_prob, pmf
     m = m or get_model()
     if dist is None:
         dist = m["dist"] if m.get("dist") is not None else get_dist()
@@ -185,6 +185,8 @@ def score_states(d: pd.DataFrame, m: dict | None = None, dist=None) -> tuple[np.
         p = np.where(d.stable, p, (p + p0) / 2)
         mu = np.where(d.stable, mu, (mu + mu0) / 2)
         P = np.where(d.stable.values[:, None], P, (P + pmf(dist, X0)) / 2)
+    # the spread ladder must agree with the win prob (see dist.match_win_prob)
+    P = match_win_prob(P, d.lead, p)
     return np.asarray(p), np.asarray(mu), P
 
 
@@ -227,6 +229,15 @@ def score_snapshots(df: pd.DataFrame, prior: pd.Series | None = None) -> pd.Data
     final = d.state == "post"
     p = np.where(final, (d.lead > 0).astype(float) + 0.5 * (d.lead == 0), p)
     d["p_model"] = p
+    if final.any():  # finished games: the ladders show the result too, not the model's last guess
+        from .dist import REM
+        idx = np.flatnonzero(final.values)
+        P, PT = P.copy(), PT.copy()
+        P[idx], PT[idx] = 0.0, 0.0
+        P[idx, int(np.flatnonzero(REM == 0)[0])], PT[idx, 0] = 1.0, 1.0
+        d["pmf"], d["pmf_tot"] = list(P), list(PT)
+        d["dist_margin"] = mean_final(P, d.lead)
+        d["exp_total"] = d.home_score + d.away_score + PT @ RT
     d["fair_home_margin"] = d.lead + mu
     live_final = d.line_spread  # home-positive: expected final margin implied by the current line
     d["line_margin"] = live_final
