@@ -49,7 +49,8 @@ Run everything with `.venv/bin/python` from the repo root.
 
 ## Automation (macOS launchd, nothing manual)
 - `com.nflmodel.livewatcher` (KeepAlive, wrapped in `caffeinate -i`): runs `live.watcher`. Log: `logs/watcher.log`.
-- `com.nflmodel.weeklyrefresh`: Tuesdays 09:00, runs `scripts/weekly_refresh_mac.sh` (main pipeline refresh + `live.states`).
+- `com.nflmodel.weeklyrefresh`: Tuesdays 09:00, runs `scripts/weekly_refresh_mac.sh` (main pipeline refresh + live state table and live model refits).
+- `com.nflmodel.newsrefresh`: Wed 18:00, Thu 12:00, Fri 18:00, Sat 12:00, Sun 10:00, runs `scripts/news_refresh_mac.sh` (pregame pipeline only, for injury reports / QB changes / lines). Plist kept in `scripts/`. Both jobs take `logs/.pipeline.lock` (`scripts/pipeline_lock.sh`): the weekly job waits for it, the news job skips.
 - Plists live in `~/Library/LaunchAgents`. Check with `launchctl list | grep nflmodel`.
 - **Known weakness:** `caffeinate -i` does not stop sleep when the lid is closed or on battery; the log showed multi-hour gaps overnight. Hosting on an always-on machine would fix this.
 - Dashboard: `streamlit run app/streamlit_app.py` (port 8501). Streamlit caches imported modules, so after editing a tab module restart the server rather than relying on hot reload.

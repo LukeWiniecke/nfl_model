@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Game-week pregame refresh: Wed 18:00, Thu 12:00, Fri 18:00, Sat 12:00, Sun 10:00 (local time).
+     Install:  cp scripts/com.nflmodel.newsrefresh.plist ~/Library/LaunchAgents/
+               launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nflmodel.newsrefresh.plist
+     The paths below assume the repo lives at ~/nfl_model; edit them if it doesn't. -->
+<plist version="1.0"><dict>
+ <key>Label</key><string>com.nflmodel.newsrefresh</string>
+ <key>ProgramArguments</key><array><string>/Users/lukewiniecke/nfl_model/scripts/news_refresh_mac.sh</string></array>
+ <key>StartCalendarInterval</key><array>
+  <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer></dict>
+  <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+  <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer></dict>
+  <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+  <dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>10</integer><key>Minute</key><integer>0</integer></dict>
+ </array>
+ <key>StandardOutPath</key><string>/Users/lukewiniecke/nfl_model/logs/news_refresh.log</string>
+ <key>StandardErrorPath</key><string>/Users/lukewiniecke/nfl_model/logs/news_refresh.log</string>
+</dict></plist>

@@ -128,6 +128,47 @@ def compute_game_penalty_splits(pbp: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def validate_depth_chart_starters(
+    depth_chart: pl.DataFrame | None,
+    rosters: pl.DataFrame | None,
+    injuries: pl.DataFrame,
+    player_stats: pl.DataFrame,
+) -> pl.DataFrame | None:
+    """Keep only depth-chart QB1s that can be trusted for an upcoming game (see config.py's
+    depth-chart note). A QB1 is kept when:
+      * he is on that team's latest weekly roster with status ACT (catches the team-misalignment
+        bug once seen in nflverse's live feed, and injured starters the depth chart still lists
+        first -- they show as INA/RES). Without a roster, his most recent pass attempts must be
+        for that team (or he has none yet: a rookie);
+      * he is not listed Out or Doubtful on the latest injury report of the season.
+    Anything dropped falls back to the naive carry-forward (last game's starter)."""
+    if depth_chart is None or depth_chart.height == 0:
+        return None
+    dc = depth_chart.select("team", "depth_chart_qb_id")
+    if rosters is not None and rosters.height:
+        ok = rosters.filter(pl.col("status") == "ACT").select(
+            pl.col("gsis_id").alias("depth_chart_qb_id"), pl.col("team").alias("_roster_team")
+        )
+        dc = dc.join(ok, on="depth_chart_qb_id", how="left").filter(pl.col("_roster_team") == pl.col("team"))
+    else:
+        last_team = (
+            player_stats.filter((pl.col("position") == "QB") & (pl.col("attempts") > 0))
+            .sort(["season", "week"]).group_by("player_id").last()
+            .select(pl.col("player_id").alias("depth_chart_qb_id"), standardize_team(pl.col("team")).alias("_stats_team"))
+        )
+        dc = dc.join(last_team, on="depth_chart_qb_id", how="left").filter(
+            pl.col("_stats_team").is_null() | (pl.col("_stats_team") == pl.col("team"))
+        )
+    cur = injuries.filter(pl.col("season") == config.LAST_SEASON)
+    if cur.height:
+        latest = cur.filter(pl.col("week") == cur["week"].max())
+        out_ids = latest.filter(pl.col("report_status").is_in(["Out", "Doubtful"]))["gsis_id"].to_list()
+        dc = dc.filter(~pl.col("depth_chart_qb_id").is_in(out_ids))
+    kept = dc.select("team", "depth_chart_qb_id")
+    logger.info(f"Depth chart: {kept.height}/{depth_chart.height} QB1s pass the roster/injury checks")
+    return kept
+
+
 def compute_qb_form(
     player_stats: pl.DataFrame, team_schedule: pl.DataFrame, depth_chart_starters: pl.DataFrame | None = None
 ) -> pl.DataFrame:

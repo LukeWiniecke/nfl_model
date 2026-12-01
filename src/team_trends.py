@@ -28,8 +28,22 @@ METRICS = {
     "def_epa": ("Defense EPA/play allowed", "def_epa", "def", True),
     "def_pass_epa": ("Pass defense EPA/play allowed", "def_pass_epa", "def", True),
     "def_rush_epa": ("Rush defense EPA/play allowed", "def_rush_epa", "def", True),
+    # Situational rates, in percent. Display only: screened against the closing line and they add
+    # nothing the line doesn't already price (docs/RESEARCH_LOG.md, "Later screens").
+    "off_explosive": ("Explosive play rate, offense (%)", "off_explosive", "off", False),
+    "off_sack": ("Sacks taken per dropback (%)", "off_sack", "off", True),
+    "off_third": ("Third-down conversion, offense (%)", "off_third", "off", False),
+    "off_rz_td": ("Red-zone TD rate, offense (%)", "off_rz_td", "off", False),
+    "def_explosive": ("Explosive plays allowed (%)", "def_explosive", "def", True),
+    "def_sack": ("Sacks per opponent dropback (%)", "def_sack", "def", False),
+    "def_third": ("Third-down conversion allowed (%)", "def_third", "def", True),
+    "def_rz_td": ("Red-zone TD rate allowed (%)", "def_rz_td", "def", True),
     "margin": ("Point margin", "margin", "off", False),
 }
+EPA_KEYS = ["off_epa", "off_pass_epa", "off_rush_epa", "def_epa", "def_pass_epa", "def_rush_epa"]
+RATE_KEYS = ["off_explosive", "off_sack", "off_third", "off_rz_td", "def_explosive", "def_sack", "def_third", "def_rz_td"]
+# Explosive = run of 10+ yards or pass of 20+. Sack rate = sacks / dropbacks. Third down = converted /
+# attempted. Red zone = share of drives reaching the opponent 20 that end in the offense's touchdown.
 
 # raw column on the opponent that a given column is measured against
 _OPP_COUNTERPART = {
@@ -39,7 +53,36 @@ _OPP_COUNTERPART = {
     "def_epa": "off_epa",
     "def_pass_epa": "off_pass_epa",
     "def_rush_epa": "off_rush_epa",
+    **{f"off_{k}": f"def_{k}" for k in ("explosive", "sack", "third", "rz_td")},
+    **{f"def_{k}": f"off_{k}" for k in ("explosive", "sack", "third", "rz_td")},
 }
+_RATE_COLS = ["yards_gained", "sack", "qb_dropback", "third_down_converted", "third_down_failed",
+              "fixed_drive", "yardline_100", "touchdown", "td_team"]
+
+
+def available_metrics(games: pl.DataFrame) -> list[str]:
+    """Metric keys with data (the rate metrics need a pbp cache from 2026-12-01 or later)."""
+    return [k for k in METRICS if k in games.columns and games[k].null_count() < games.height]
+
+
+def _rate_stats(pbp: pl.DataFrame, plays: pl.DataFrame, side: str) -> pl.DataFrame:
+    """Per game, per team: the four rates for its offense (side='posteam') or defense ('defteam')."""
+    pre = "off" if side == "posteam" else "def"
+    explosive = ((pl.col("rush") == 1) & (pl.col("yards_gained") >= 10)) | ((pl.col("pass") == 1) & (pl.col("yards_gained") >= 20))
+    rates = plays.group_by(["game_id", side]).agg(
+        (explosive.mean() * 100).alias(f"{pre}_explosive"),
+        (pl.col("sack").sum() / pl.col("qb_dropback").sum() * 100).alias(f"{pre}_sack"),
+        (pl.col("third_down_converted").sum()
+         / (pl.col("third_down_converted").sum() + pl.col("third_down_failed").sum()) * 100).alias(f"{pre}_third"),
+    )
+    drives = pbp.filter(pl.col("posteam").is_not_null() & pl.col("fixed_drive").is_not_null()).group_by(
+        ["game_id", "posteam", "defteam", "fixed_drive"]
+    ).agg(
+        (pl.col("yardline_100") <= 20).any().alias("_rz"),
+        ((pl.col("touchdown") == 1) & (pl.col("td_team") == pl.col("posteam"))).any().alias("_td"),
+    )
+    rz = drives.filter(pl.col("_rz")).group_by(["game_id", side]).agg((pl.col("_td").mean() * 100).alias(f"{pre}_rz_td"))
+    return rates.join(rz, on=["game_id", side], how="left").rename({side: "team"})
 
 
 def _play_stats() -> pl.DataFrame:
@@ -55,7 +98,13 @@ def _play_stats() -> pl.DataFrame:
         pl.col("epa").filter(pl.col("pass") == 1).mean().alias("def_pass_epa"),
         pl.col("epa").filter(pl.col("rush") == 1).mean().alias("def_rush_epa"),
     ).rename({"defteam": "team"})
-    return off.join(deff, on=["game_id", "team"], how="inner")
+    out = off.join(deff, on=["game_id", "team"], how="inner")
+    if all(c in pbp.columns for c in _RATE_COLS):
+        for side in ("posteam", "defteam"):
+            out = out.join(_rate_stats(pbp, plays, side), on=["game_id", "team"], how="left")
+    else:
+        out = out.with_columns(*[pl.lit(None, dtype=pl.Float64).alias(k) for k in RATE_KEYS])
+    return out
 
 
 def _schedule_long() -> pl.DataFrame:
@@ -101,7 +150,10 @@ def team_game_trends() -> pl.DataFrame:
         *[pl.col(c) for c in raw],
     ).with_columns(
         *[
-            ((pl.col(c).sum().over(["team", "season"]) - pl.col(c)) / (pl.col(c).count().over(["team", "season"]) - 1)).alias(f"_loo_{c}")
+            # fill_null/is_not_null: a game with no value (e.g. no red-zone trips) leaves the rest intact
+            ((pl.col(c).sum().over(["team", "season"]) - pl.col(c).fill_null(0))
+             / (pl.col(c).count().over(["team", "season"]) - pl.col(c).is_not_null().cast(pl.Int64)).replace(0, None)
+             ).alias(f"_loo_{c}")
             for c in raw
         ]
     ).select("game_id", "team", *[f"_loo_{c}" for c in raw])

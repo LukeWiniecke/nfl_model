@@ -575,6 +575,23 @@ TOTAL_MODEL_FEATURES = [
 # unlike qb_cpoe_ewm, since depth_chart_starters only ever gates internal
 # logic, it doesn't create a new modeling-table column). Worth revisiting
 # if nflverse's live feed improves, or with a different depth-chart source.
+#
+# 2026-12-01: RE-ENABLED behind a check. The live feed's 32 QB1s all matched
+# the current weekly rosters, and some of the examples above may have been
+# real offseason moves rather than errors. feature_engineering.
+# validate_depth_chart_starters keeps a QB1 only if he is ACTIVE on that
+# team's latest roster (catches misalignment AND injured starters the depth
+# chart still lists first) and not Out/Doubtful on the latest injury report.
+# Also fixed: main.py never passed force_refresh here, so the depth chart was
+# downloaded once and never updated. Why it matters (2010-22): teams starting
+# a different QB than last game covered 45.8% (n=596, -2.0 pts vs the line;
+# 2023-26: 48.4%, n=190); qb_continuity_diff is the one current feature that
+# correlates with the line's miss (+0.07). In training it comes from the real
+# starter, so live predictions need the change BEFORE it happens, which the
+# carry-forward alone can't give. The pipeline also runs Wed-Sun now
+# (scripts/news_refresh_mac.sh) so the week's injury report and depth-chart
+# moves reach upcoming games; the Tuesday run alone left injury_diff empty
+# for nearly every upcoming game (the report doesn't exist yet).
 # Tried and reverted: prime_time_approx and surface_grass, pulled in from the
 # Spreadspoke reference CSV (data_ingestion.load_spreadspoke_context) since
 # nflverse doesn't have them. Motivated by a real finding (the market's edge

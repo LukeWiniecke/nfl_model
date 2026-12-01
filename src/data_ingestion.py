@@ -103,6 +103,20 @@ def load_pbp(force_refresh: bool = False) -> pl.DataFrame:
         "penalty_team",
         "penalty_yards",
         "penalty_type",
+        # Display-only stats for the Matchup & trends / League rankings tabs
+        # (src/team_trends.py): explosive-play, sack, third-down and red-zone
+        # rates. Screened against the closing line and NOT model features (see
+        # docs/RESEARCH_LOG.md). A cache written before 2026-12-01 lacks them;
+        # the tabs then just omit those metrics until the next --refresh.
+        "yards_gained",
+        "sack",
+        "qb_dropback",
+        "third_down_converted",
+        "third_down_failed",
+        "fixed_drive",
+        "yardline_100",
+        "touchdown",
+        "td_team",
     ]
 
     logger.info(f"Downloading play-by-play for seasons {SEASONS[0]}-{SEASONS[-1]} (this can take a while)")
@@ -333,6 +347,25 @@ def load_current_qb_depth_chart(force_refresh: bool = False) -> pl.DataFrame:
     out = out.unique(subset=["team"], keep="first")
     out.write_parquet(path)
     return out
+
+
+def load_current_rosters(force_refresh: bool = False) -> pl.DataFrame | None:
+    """Latest weekly roster of config.LAST_SEASON: gsis_id, team, status (ACT / INA / RES ...).
+    Used only to sanity-check the live depth chart (validate_depth_chart_starters). Returns None
+    if unavailable; callers then fall back to a weaker check."""
+    path = _cache_path("current_rosters")
+    if path.exists() and not force_refresh:
+        return pl.read_parquet(path)
+    try:
+        r = nfl.load_rosters_weekly(seasons=[config.LAST_SEASON])
+    except (ValueError, ConnectionError) as e:
+        logger.warning(f"Weekly rosters unavailable for {config.LAST_SEASON} ({e})")
+        return pl.read_parquet(path) if path.exists() else None
+    r = r.filter(pl.col("week") == pl.col("week").max()).select(
+        "gsis_id", standardize_team(pl.col("team")).alias("team"), "status", "week"
+    ).filter(pl.col("gsis_id").is_not_null())
+    r.write_parquet(path)
+    return r
 
 
 def load_player_crosswalk(force_refresh: bool = False) -> pl.DataFrame:

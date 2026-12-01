@@ -284,6 +284,21 @@ def merge_total_predictions(upcoming: pd.DataFrame, live_total_by_model: dict[st
     return upcoming.merge(total_preds, on=["game_id", "model"], how="left")
 
 
+def _before_kickoff(upcoming: pd.DataFrame) -> pd.DataFrame:
+    """Drop games that have already kicked off. The track record grades the LATEST snapshot per
+    game, and the pipeline now also runs on game days (main.py --news), so a snapshot taken after
+    kickoff (a game in progress has no result yet and still looks 'upcoming') must never become
+    the graded pick. Kickoff = schedule gameday + gametime (US Eastern); unknown kickoff is kept."""
+    try:
+        s = pl.read_parquet(config.RAW_DIR / "nflverse" / "schedules.parquet").select("game_id", "gameday", "gametime").to_pandas()
+    except Exception:
+        return upcoming
+    ko = pd.to_datetime(s.gameday + " " + s.gametime.fillna("00:00"), errors="coerce")
+    ko = ko.dt.tz_localize("America/New_York", ambiguous="NaT", nonexistent="NaT").dt.tz_convert("UTC")
+    kickoff = upcoming.game_id.map(dict(zip(s.game_id, ko)))
+    return upcoming[kickoff.isna() | (kickoff > pd.Timestamp.now(tz="UTC"))]
+
+
 def append_to_picks_log(upcoming: pd.DataFrame, log_path=None) -> int:
     """Append this run's upcoming picks to a persistent, append-only log,
     instead of upcoming_picks.parquet's overwrite-every-run behavior. Once
@@ -299,7 +314,9 @@ def append_to_picks_log(upcoming: pd.DataFrame, log_path=None) -> int:
     away. Returns the number of rows appended.
     """
     path = log_path or config.PICKS_LOG_PATH
-    snapshot = upcoming.copy()
+    snapshot = _before_kickoff(upcoming.copy())
+    if snapshot.empty:
+        return 0
     snapshot["logged_at"] = datetime.now(timezone.utc).isoformat()
 
     if path.exists():

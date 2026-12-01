@@ -165,19 +165,16 @@ def main():
     # specifically must only ever fire for the genuinely-unplayed ones --
     # a 2026 depth chart has no business overriding a 2012 game's data gap.
     qb_schedule = team_long_form.select(["game_id", "team", "season", "week", "margin"])
-    # depth_chart_starters computed but NOT applied (passed as None below):
-    # the override mechanism itself is verified correct (byte-identical
-    # backtest across every model once the data-gap edge case above was
-    # fixed), but nflverse's LIVE depth-chart feed has a real, confirmed
-    # team-to-player misalignment bug as of this data pull -- e.g. Tua
-    # Tagovailoa (actually Miami's QB) listed under Atlanta, Kyler Murray
-    # (Arizona's) listed under Minnesota, Miami's own entry showing Malik
-    # Willis instead, Arizona's showing Jacoby Brissett instead. Not a join
-    # bug on this end (confirmed directly against nflreadpy's raw output) --
-    # an upstream data quality problem in nflverse's source for the current
-    # season specifically. See config.py's note for the full writeup.
-    depth_chart_starters = data_ingestion.load_current_qb_depth_chart()
-    qb_form = feature_engineering.compute_qb_form(raw["player_stats"], qb_schedule, None)
+    # Depth-chart QB1 for UPCOMING games only (never touches played/backtest rows), so a QB change
+    # shows up before the new starter has played. Refreshed on every --refresh run (it used to be
+    # downloaded once and never again) and only trusted after validate_depth_chart_starters'
+    # roster/injury checks -- see config.py's depth-chart note for why it was off before.
+    depth_chart_starters = feature_engineering.validate_depth_chart_starters(
+        data_ingestion.load_current_qb_depth_chart(force_refresh=force_refresh),
+        data_ingestion.load_current_rosters(force_refresh=force_refresh),
+        raw["injuries"], raw["player_stats"],
+    )
+    qb_form = feature_engineering.compute_qb_form(raw["player_stats"], qb_schedule, depth_chart_starters)
     team_long_form = team_long_form.join(qb_form, on=["game_id", "team"], how="left")
 
     # QB Next Gen Stats form (CPOE) -- tried and reverted, see config.py's

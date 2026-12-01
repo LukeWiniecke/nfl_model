@@ -45,11 +45,19 @@ def _fmt_margin(home: str, away: str, margin: float) -> str:
     return _spread_text(home, away, round(margin, 1))
 
 
+def _fmt(metric: str, adjusted: bool) -> str:
+    """d3 number format: EPA to 3 decimals, rates (percent) and margin to 1."""
+    if metric in team_trends.RATE_KEYS or metric == "margin":
+        return "+.1f" if adjusted and metric != "margin" else ".1f"
+    return ".3f"
+
+
 def _trend_chart(
     games: pl.DataFrame, teams: list[tuple[str, str]], metric: str, adjusted: bool, smooth: int
 ) -> go.Figure:
     label, _, _, lower_better = team_trends.METRICS[metric]
     col = f"{metric}_adj" if adjusted else metric
+    fmt = _fmt(metric, adjusted)
     fig = go.Figure()
     for team, color in teams:
         t = games.filter(pl.col("team") == team).sort("gameday").to_pandas()
@@ -64,11 +72,11 @@ def _trend_chart(
         fig.add_scatter(
             x=t["gameday"], y=t[col], mode="markers", name=f"{team} game",
             marker=dict(color=color, size=7, opacity=0.35), showlegend=False,
-            customdata=hover, hovertemplate="%{customdata}<br>" + label + ": %{y:.3f}<extra>" + team + "</extra>",
+            customdata=hover, hovertemplate="%{customdata}<br>" + label + ": %{y:" + fmt + "}<extra>" + team + "</extra>",
         )
         fig.add_scatter(
             x=t["gameday"], y=roll, mode="lines", name=f"{team} ({smooth}-game avg)",
-            line=dict(color=color, width=2.5), hovertemplate="%{y:.3f}<extra>" + team + " avg</extra>",
+            line=dict(color=color, width=2.5), hovertemplate="%{y:" + fmt + "}<extra>" + team + " avg</extra>",
         )
         # Coach changes for this team inside the window.
         c = t[t["coach"].notna()]
@@ -79,7 +87,13 @@ def _trend_chart(
                 x=r["gameday"], y=1, yref="paper", text=f"{team}: {r['coach']}", showarrow=False,
                 font=dict(size=10, color=color), textangle=-90, xanchor="right", yanchor="top",
             )
-    fig.add_hline(y=0, line_width=1, line_color=GRID)
+    if metric in team_trends.RATE_KEYS and not adjusted:
+        avg = games[col].mean()  # league average this season; 0 means nothing for a raw rate
+        if avg is not None:
+            fig.add_hline(y=avg, line_width=1, line_dash="dash", line_color=GRAY,
+                          annotation_text=f"league avg {avg:.1f}%", annotation_font=dict(size=10, color=GRAY))
+    else:
+        fig.add_hline(y=0, line_width=1, line_color=GRID)
     direction = "lower is better" if lower_better else "higher is better"
     adj_note = ", adjusted for opponent" if adjusted else ""
     fig.update_layout(
@@ -94,15 +108,16 @@ def _trend_chart(
 
 def _recent_table(games: pl.DataFrame, a: str, b: str, last_n: int) -> pd.DataFrame:
     rows = []
-    for key, (label, _, _, lower) in team_trends.METRICS.items():
+    for key in team_trends.available_metrics(games):
+        label, _, _, lower = team_trends.METRICS[key]
         row = {"Metric": label + (" (lower better)" if lower else "")}
+        digits = 1 if key in team_trends.RATE_KEYS or key == "margin" else 3
         for team in (a, b):
             t = games.filter(pl.col("team") == team).sort("gameday").tail(last_n)
-            season_all = games.filter(pl.col("team") == team)
             raw = t[key].mean()
             adj = t[f"{key}_adj"].mean()
-            row[f"{team} last {last_n}"] = None if raw is None else round(raw, 3)
-            row[f"{team} adj"] = None if adj is None else round(adj, 3)
+            row[f"{team} last {last_n}"] = None if raw is None else round(raw, digits)
+            row[f"{team} adj"] = None if adj is None else round(adj, digits)
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -171,7 +186,7 @@ def render(upcoming: pl.DataFrame | None, model_label: str) -> None:
     # --- Controls --------------------------------------------------------
     seasons = sorted(games_all["season"].unique().to_list())
     c1, c2, c3 = st.columns([3, 2, 3])
-    metric_keys = list(team_trends.METRICS)
+    metric_keys = team_trends.available_metrics(games_all)
     metric = c1.selectbox(
         "Metric", metric_keys, format_func=lambda k: team_trends.METRICS[k][0], key="mt_metric"
     )
@@ -198,7 +213,10 @@ def render(upcoming: pl.DataFrame | None, model_label: str) -> None:
     st.caption(
         "Raw columns are plain averages of the last games; 'adj' columns subtract what each opponent "
         "usually gives up (or produces) elsewhere. Defense EPA is points allowed per play in expected "
-        "terms, so LOWER is better for the three defense rows."
+        "terms, so LOWER is better for the three defense EPA rows. Rates are percentages: explosive = "
+        "run of 10+ or pass of 20+ yards; red zone = drives reaching the opponent 20 that end in a "
+        "touchdown. These rates describe a team but add nothing to the betting line when tested as "
+        "model inputs, which is why the model doesn't use them."
     )
 
     # --- Context ---------------------------------------------------------
@@ -218,6 +236,14 @@ def render_rankings() -> None:
     )
     games_all = _trends()
     seasons = sorted(games_all["season"].unique().to_list())
+    avail = team_trends.available_metrics(games_all)
+    group = st.radio("Stats", ["EPA per play", "Situational rates"], horizontal=True, key="lr_group",
+                     help="Situational rates: explosive plays, sacks, third downs, red zone. They describe a "
+                     "team but add nothing to the betting line, so the model doesn't use them.")
+    keys = [k for k in (team_trends.EPA_KEYS if group == "EPA per play" else team_trends.RATE_KEYS) if k in avail]
+    if not keys:
+        st.warning("Situational rates appear after the next data refresh (the cached play-by-play predates them).")
+        keys = team_trends.EPA_KEYS
     c1, c2, c3, c4 = st.columns([2, 2, 2, 3])
     last_n = c1.slider("Games to average", 3, 17, 8, key="lr_n")
     adjusted = c2.toggle("Adjust for opponent", value=True, key="lr_adj")
@@ -228,13 +254,13 @@ def render_rankings() -> None:
     g = games_all
     if this_season:
         g = g.filter(pl.col("season") == seasons[-1])
-    keys = [k for k in team_trends.METRICS if k != "margin"]
     suffix = "_adj" if adjusted else ""
+    agg_keys = list(dict.fromkeys(keys + ["off_epa", "def_epa"]))  # the quadrant chart always uses EPA
     recent = (
         g.sort(["team", "gameday"]).group_by("team", maintain_order=True).tail(last_n)
         .group_by("team")
         .agg(
-            *[pl.col(f"{k}{suffix}").mean().alias(k) for k in keys],
+            *[pl.col(f"{k}{suffix}").mean().alias(k) for k in agg_keys],
             pl.col("margin").mean().alias("margin"),
             pl.len().alias("games"),
             pl.col("gameday").max().alias("through"),
@@ -244,27 +270,29 @@ def render_rankings() -> None:
     metric_cols = keys + ["margin"]
     lower = {k: team_trends.METRICS[k][3] for k in metric_cols}
     ranks = pd.DataFrame({k: recent[k].rank(ascending=lower[k], method="min") for k in metric_cols})
-    # Overall: mean rank across the six EPA metrics (point margin excluded, it is an outcome).
+    # Overall: mean rank across the shown stat columns (point margin excluded, it is an outcome).
     recent["overall"] = ranks[keys].mean(axis=1)
     ranks["overall"] = recent["overall"].rank(method="min")
 
     sort_options = ["overall"] + metric_cols
-    labels = {"overall": "Overall (mean rank of the six EPA metrics)", **{k: team_trends.METRICS[k][0] for k in metric_cols}}
+    labels = {"overall": f"Overall (mean rank of the {len(keys)} stat columns)", **{k: team_trends.METRICS[k][0] for k in metric_cols}}
     sort_by = c4.selectbox("Sort by", sort_options, format_func=lambda k: labels[k], key="lr_sort")
     order = ranks[sort_by].sort_values(kind="stable").index
 
     table = recent.loc[order, ["overall"] + metric_cols].copy()
     table.insert(0, "Rank", range(1, len(table) + 1))
-    table.columns = ["Rank", "Overall rank score"] + [
-        {"off_epa": "Off EPA", "off_pass_epa": "Pass off", "off_rush_epa": "Rush off",
-         "def_epa": "Def EPA ↓", "def_pass_epa": "Pass def ↓", "def_rush_epa": "Rush def ↓",
-         "margin": "Avg margin"}[k] for k in metric_cols
-    ]
+    short = {"off_epa": "Off EPA", "off_pass_epa": "Pass off", "off_rush_epa": "Rush off",
+             "def_epa": "Def EPA ↓", "def_pass_epa": "Pass def ↓", "def_rush_epa": "Rush def ↓",
+             "off_explosive": "Explosive %", "off_sack": "Sacked % ↓", "off_third": "3rd down %",
+             "off_rz_td": "Red zone TD %", "def_explosive": "Explosive allowed % ↓", "def_sack": "Sack %",
+             "def_third": "3rd down allowed % ↓", "def_rz_td": "Red zone TD allowed % ↓", "margin": "Avg margin"}
+    table.columns = ["Rank", "Overall rank score"] + [short[k] for k in metric_cols]
     gmap = ranks.loc[order, ["overall"] + metric_cols].copy()
     gmap.insert(0, "Rank", 0.0)
     gmap.columns = table.columns
     gmap["Rank"] = gmap["Overall rank score"]
-    fmt = {c: "{:+.3f}" for c in table.columns if c not in ("Rank", "Overall rank score", "Avg margin")}
+    rate_fmt = "{:+.1f}" if adjusted else "{:.1f}"
+    fmt = {short[k]: (rate_fmt if k in team_trends.RATE_KEYS else "{:+.3f}") for k in keys}
     fmt["Overall rank score"] = "{:.1f}"
     fmt["Avg margin"] = "{:+.1f}"
     styled = (
@@ -278,7 +306,9 @@ def render_rankings() -> None:
         + (" this season" if this_season else "")
         + (", adjusted for opponent" if adjusted else ", raw")
         + ". Colors follow rank within each column (green best, red worst). "
-        "'Overall rank score' is the average of a team's ranks on the six EPA columns -- lower is better."
+        "'Overall rank score' is the average of a team's ranks on the stat columns shown -- lower is better."
+        + (" Rates are percentages; adjusted rates are points above or below what the opponents usually allow."
+           if keys == team_trends.RATE_KEYS else "")
     )
 
     # Offense vs defense quadrant.

@@ -55,7 +55,7 @@ python -m venv .venv
 streamlit run app/streamlit_app.py
 ```
 
-`main.py` caches raw data in `data/raw/`, writes the modeling table to `data/processed/`, and writes predictions and backtests to `outputs/`. Bump `config.LAST_SEASON` each year. `scripts/weekly_refresh.ps1` is a Windows Task Scheduler example for the weekly refresh.
+`main.py` caches raw data in `data/raw/`, writes the modeling table to `data/processed/`, and writes predictions and backtests to `outputs/`. Bump `config.LAST_SEASON` each year. `scripts/weekly_refresh.ps1` is a Windows Task Scheduler example for the weekly refresh. On macOS, `scripts/weekly_refresh_mac.sh` runs Tuesdays and `scripts/news_refresh_mac.sh` re-runs the pipeline Wednesday to Sunday so the week's injury reports, depth-chart QB changes and line moves reach the upcoming picks (launchd job: `scripts/com.nflmodel.newsrefresh.plist`). The two share a lock, so they never run at once.
 
 ## Design notes
 
