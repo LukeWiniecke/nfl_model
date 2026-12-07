@@ -238,7 +238,7 @@ def score_snapshots(df: pd.DataFrame, prior: pd.Series | None = None) -> pd.Data
         d["pmf"], d["pmf_tot"] = list(P), list(PT)
         d["dist_margin"] = mean_final(P, d.lead)
         d["exp_total"] = d.home_score + d.away_score + PT @ RT
-    d["fair_home_margin"] = d.lead + mu
+    d["fair_home_margin"] = d.lead + np.where(final, 0.0, mu)  # finished: the actual final margin
     live_final = d.line_spread  # home-positive: expected final margin implied by the current line
     d["line_margin"] = live_final
     d["p_line"] = norm.cdf(live_final / (m["sig"] * np.sqrt(np.maximum(d.t, 1) / 3600)).clip(lower=0.5))

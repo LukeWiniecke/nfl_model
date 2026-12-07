@@ -43,16 +43,21 @@ def _load_seasons_safe(name: str, loader_fn, seasons: list[int]) -> pl.DataFrame
     download a per-season release file that doesn't exist yet and raise
     ConnectionError (a 404) instead. Either way, before that season's data
     has actually been published there'd be nothing to return anyway.
-    Returns None (rather than raising) if no season in the range works.
+
+    Only the NEWEST season (config.LAST_SEASON) may be dropped that way. A
+    failure after that is a real download problem (a GitHub 500 or a flaky
+    network on 2026-12-01 silently dropped 2023-2026 from player_stats and
+    the run still "succeeded"), so it raises and the refresh script retries
+    instead of caching truncated data.
     """
     seasons = list(seasons)
-    while seasons:
-        try:
-            return loader_fn(seasons=seasons)
-        except (ValueError, ConnectionError) as e:
-            logger.warning(f"{name} unavailable for season {seasons[-1]} ({e}), dropping it and retrying")
-            seasons = seasons[:-1]
-    return None
+    try:
+        return loader_fn(seasons=seasons)
+    except (ValueError, ConnectionError) as e:
+        if seasons[-1] < config.LAST_SEASON or len(seasons) < 2:
+            raise
+        logger.warning(f"{name} unavailable for season {seasons[-1]} ({e}), dropping it and retrying")
+    return loader_fn(seasons=seasons[:-1])
 
 
 def load_schedules(force_refresh: bool = False) -> pl.DataFrame:
@@ -125,6 +130,8 @@ def load_pbp(force_refresh: bool = False) -> pl.DataFrame:
         try:
             df = nfl.load_pbp(seasons=[season])
         except (ValueError, ConnectionError) as e:
+            if season < config.LAST_SEASON:  # a past season always exists: this is a download failure
+                raise
             logger.warning(f"pbp unavailable for season {season} ({e}), skipping")
             continue
         available = [c for c in keep_cols if c in df.columns]

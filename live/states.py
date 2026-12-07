@@ -27,6 +27,8 @@ def build() -> pl.DataFrame:
         try:
             df = nfl.load_pbp(seasons=[s])
         except Exception as e:
+            if s < SEASONS[-1]:  # a past season always exists: a download failure must not drop it
+                raise
             print(f"skip {s}: {e}")
             continue
         df = df.select([c for c in COLS if c in df.columns]).filter(pl.col("game_seconds_remaining").is_not_null())
