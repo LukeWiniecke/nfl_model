@@ -27,6 +27,7 @@ Tried on held-out 2022-25 (train <= 2021) and NOT adopted:
 | Calibration layer per time bucket (Platt / isotonic, fit 2018-21) | worse: home-field advantage drifted, so the correction didn't transfer |
 | Different early/late handoff windows | no effect |
 | In-game EPA so far | no effect |
+| In-game starting-QB loss (`live/injuries.py`: "was injured" in nflverse play text, or a backup took the last dropback). Two folds: train <=2016 test 2017-21, train <=2021 test 2022-25 | v2 IS biased there: a team whose starter was injured and out won 31.3% vs 36.8% predicted (-5.5 pts, game CI -12 to +1; -9 to -11 in close 2nd-half games). But no fix improved held-out Brier: as LightGBM inputs (monotone) the bias goes but Brier on those plays is unchanged (+0.0002, CI +-0.012); a flat logit shift is unstable between folds (+0.23 vs +0.66); scaled by the starter-backup gap in prior EPA/attempt, "backup in" gives a stable constant (+2.6 / +2.4 logit per EPA/att) and helps both folds (-0.0008, -0.0017) but both CIs include 0. Only ~240 injury games / ~900 backup games held out |
 Reference only: averaging v2 with vegas_wp beats vegas_wp alone (0.1534 vs 0.1535 held out), so v2 carries some information nflfastR's model lacks.
 
 ## Older: walk-forward Brier after the leaf-size fix (2026-11-25)
