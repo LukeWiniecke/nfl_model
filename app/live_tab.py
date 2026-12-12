@@ -51,6 +51,34 @@ def _chart(g: pd.DataFrame, home: str) -> go.Figure:
     return fig
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _summary(event_id: str) -> dict:
+    from live.injuries import fetch_summary
+    return fetch_summary(event_id)
+
+
+def _qb_warning(r) -> None:
+    """Backup-QB heads-up from ESPN's live play-by-play. Display only: not in the model's number."""
+    from live.injuries import qb_warnings
+    try:
+        ws = qb_warnings(_summary(str(r.game_id)), float(r.p_model), r.home, r.away)
+    except Exception:
+        return  # play-by-play unavailable: show nothing rather than a guess
+    def pct(p: float) -> str:
+        return f"{p:.1%}" if p < 0.1 or p > 0.9 else f"{p:.0%}"
+
+    for w in ws:
+        who =(f"{w['backup']} in for {w['starter']}" + (" (injured)" if w["injured"] else "")) if w["backup"] \
+            else f"{w['starter']} injured, backup not in yet"
+        st.warning(f"**Backup QB - {w['team']}:** {who}. Teams in this spot have done worse than the model says: "
+                   f"about {pct(w['p_team'])} -> {pct(w['p_adj'])} for {w['team']} ({(w['p_adj'] - w['p_team']) * 100:+.1f} pts; "
+                   f"quality drop {w['gap']:+.2f} EPA per attempt). **Not included in the model's number.**")
+    if ws:
+        st.caption("Estimate fit on 1999-2016 and tested on 2017-25: it pointed the same way every time but was not "
+                   "statistically clear, so it stays out of the model. Mop-up backups in blowouts trigger it too; when "
+                   "a game is nearly decided the estimate barely moves.")
+
+
 def total_ladder(pmf_tot, cur_total: float, n: int = 4) -> pd.DataFrame:
     """Fair over/under prices for half-point totals around the model's 50/50 total."""
     import numpy as np
@@ -101,6 +129,8 @@ def _body() -> None:
     c[2].metric("Gap (model - line)", f"{r.gap:+.1%}" if live and pd.notna(r.gap) else "-")
     c[3].metric("Model fair line", fmt_line(r.fair_home_margin, r.home, r.away) if live else "-")
     c[4].metric("Posted line", fmt_line(r.line_margin, r.home, r.away))
+    if live:
+        _qb_warning(r)
     st.plotly_chart(_chart(g, r.home), width="stretch")
 
     if live:
